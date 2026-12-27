@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>My ESV Bible</title>
+<meta name="claude:search" content="A personal Bible app for the ESV with a year-long reading plan, notes and one-tap scripture quotes. A person opens today's reading, selects verses to copy, highlight or write about, learns verses by heart with spaced practice, searches their notes, and ticks off days. Clean white pages with a full-width illustrated color scene for each day. Also a Bible reader, devotional journal, or YouVersion-style reading plan.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f5c73">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
+<link rel="stylesheet" href="app.css"></head><body>
+<header id="top"><a href="#today" id="brand">My Bible</a>
+<form id="go" role="search"><input id="ref" type="search" autocomplete="off" enterkeyhint="go" aria-label="Go to a passage or search" placeholder="John 3:16-18"><button type="submit">Go</button></form>
+<button id="gear" type="button" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button></header>
+<main id="view" tabindex="-1"><p class="wrap quiet">Opening your Bible…</p></main>
+<nav id="tabs" aria-label="Main">
+<a href="#today" data-t="today"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2m0 14v2M3 12h2m14 0h2M5.600 5.600 7 7m10 10 1.400 1.400M18.400 5.600 17 7M7 17l-1.400 1.400"/></svg>Today</a>
+<a href="#read" data-t="read"><svg viewBox="0 0 24 24"><path d="M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zm0 0v14"/></svg>Read</a>
+<a href="#memory" data-t="memory"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.3-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.7-7 10-7 10z"/></svg>Memory<em id="due"></em></a>
+<a href="#notes" data-t="notes"><svg viewBox="0 0 24 24"><path d="M5 20l1-4L16.500 5.500a2 2 0 0 1 3 3L9 19zM13 20h7"/></svg>Notes</a>
+<a href="#plan" data-t="plan"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4m8-4v4m-8 8 2.500 2.500L16 13"/></svg>Plan</a></nav>
+<div id="bar" hidden role="toolbar" aria-label="Selected verses"></div>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="plan.js"></script><script src="app.js"></script>
+</body></html>
