@@ -71,3 +71,5 @@ dialog.top{margin-top:12px}.recite .slip{color:light-dark(#b3261e,#ff9b92)}.reci
 #tabs a{position:relative}#due{position:absolute;top:6px;left:calc(50% + 8px);font-style:normal;background:light-dark(#b3261e,#ff9b92);color:light-dark(#fff,#2b0a08);border-radius:10px;min-width:20px;padding:0 5px;line-height:20px;text-align:center}#due:empty{display:none}
 @media(max-width:420px){#bar .row{gap:6px}#bar button{padding-inline:10px}}
 @media(max-width:640px){#bar button{font-size:14px;padding-inline:8px;flex:1}#bar strong button{flex:none;padding-inline:14px}}
+.text .sub{font:600 17px/1.3 Figtree,sans-serif;margin:1.6em 0 .6em}.text .sub:first-child{margin-top:0}.ver{margin-bottom:22px}.seg.ver{max-width:260px;margin-inline:auto}
+@media(max-width:640px){#bar button{flex:1 1 21%}#bar strong button{flex:none}#bar [data-a=esvquote]{flex:0 0 auto;white-space:nowrap}#bar select{flex:1 1 50%}}
