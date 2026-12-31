@@ -23,6 +23,7 @@ await note(B,'bb2','offline B');await B.evaluate(()=>{S.plan.done[4]='2026-12-23
 await A.waitForTimeout(500);await A.c.setOffline(false);await B.c.setOffline(false);
 const off=()=>S.notes.aa2&&S.notes.bb2&&S.plan.done[3]&&S.plan.done[4]&&!S.plan.done[1];
 ok('offline edits on both survive, A',await until(A,off));ok('B',await until(B,off));
+await A.evaluate(()=>toggleChapter('0.7'));await B.evaluate(()=>{for(const k of['0.8','0.9','0.10'])toggleChapter(k)});ok('half a day on each device finishes it, A',await until(A,()=>S.plan.done[8]&&S.plan.extra['0.7']&&S.plan.extra['0.10']));ok('B',await until(B,()=>S.plan.done[8]&&S.plan.extra['0.7']));
 // edit while unreachable, close, reopen
 await A.c.route(/9099|8088/,r=>r.abort());await A.reload();await A.waitForSelector('#tabs');await note(A,'aa3','while unreachable');
 ok('works while Firebase is unreachable',await A.evaluate(()=>!!S.notes.aa2&&!!LS.get('data').notes.aa3));await A.c.unroute(/9099|8088/);await A.reload();ok('sent after reopening',await until(B,()=>S.notes.aa3));

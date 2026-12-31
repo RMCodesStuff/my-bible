@@ -60,7 +60,7 @@ function unpack(docs){const o={};for(const d in docs)for(const[k,c]of Object.ent
 function merge(remote){let changed=false;for(const k in remote){const a=T[k],z=remote[k];if(a&&a.j===z.j&&a.t===z.t){delete dirty[k];continue}
     if(!a||z.t>=a.t){if(a?.j!==z.j){let ok=false;try{ok=put(k,z.j)!==false}catch{}if(!ok)continue;changed=true}T[k]=z;delete dirty[k]}else dirty[k]=1}
   for(const k in T)if(!(k in remote))dirty[k]=1;
-  if(changed)LS.set('data',S);keepSync();return changed}
+  if(changed){settle();LS.set('data',S);track()}else keepSync();return changed}
 let pushing=false;
 async function push(){if(!me||!live||pushing)return sayAccount();const ks=Object.keys(dirty);if(!ks.length){sync={state:'ok',at:Date.now()};return sayAccount()}
   pushing=true;const docs={},sent={};for(const k of ks){(docs[docOf(k)]??={c:{}}).c[k]=T[k];sent[k]=T[k].t}sync.state='busy';sayAccount();let ok=true;
@@ -249,49 +249,63 @@ const readSet=()=>{const r=new Set(Object.keys(S.plan.extra));for(const n in S.p
 const bookDone=(r,b)=>BOOKS[b][1].filter((_,i)=>r.has(b+'.'+(i+1))).length;
 const GROUP=b=>b<17?'story':b<22?'wisdom':b<39?'prophet':b<44?'jesus':'letter';
 // What to say when something is finished: a whole book and round numbers get a mention.
-function cheer(b,plain){const n=doneCount(),r=readSet();if(bookDone(r,b)==chapters(b))return`You have finished ${b==18?'Psalms':NAMES[b]}. ${Object.keys(BOOKS).filter(i=>bookDone(r,i)==chapters(i)).length} of 66 books on the shelf.`;
-  return plain&&{7:'Seven days in. That is a whole week.',30:'Thirty days finished.',50:'Fifty days finished.',100:'One hundred days finished.',183:'You are past halfway.',300:'Three hundred days finished.',365:'All 365 days. You did it.'}[n]||plain}
+const booksDone=(r=readSet())=>Object.keys(BOOKS).filter(i=>bookDone(r,i)==chapters(i));
+function cheer(had,plain,day=true){const n=doneCount(),now=booksDone(),b=now.find(i=>!had.includes(i));if(b)return`You have finished ${b==18?'Psalms':NAMES[b]}. ${now.length} of 66 books on the shelf.`;
+  return day&&{7:'Seven days in. That is a whole week.',30:'Thirty days finished.',50:'Fifty days finished.',100:'One hundred days finished.',183:'You are past halfway.',300:'Three hundred days finished.',365:'All 365 days. You did it.'}[n]||plain}
 const shelf=(a,z,r)=>`<div class="shelf">${BOOKS.slice(a,z).map(([ab,ch],i)=>{const b=a+i,p=Math.round(bookDone(r,b)/ch.length*100);return`<button data-a="spine" data-b="${b}" class="${GROUP(b)} ${p==100?'full':''}" style="height:${Math.round(92+Math.sqrt(ch.length)*6)}px;--p:${p}%" aria-label="${NAMES[b]}, ${bookDone(r,b)} of ${ch.length} chapters read"><span>${NAMES[b]}</span></button>`}).join('')}</div>`;
 const midnight=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()),iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const fromIso=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)},diff=(a,b)=>Math.round((Date.UTC(b.getFullYear(),b.getMonth(),b.getDate())-Date.UTC(a.getFullYear(),a.getMonth(),a.getDate()))/864e5);
 const dayNo=()=>S.plan.start?diff(fromIso(S.plan.start),new Date())+1:0; // 1 on the first day
 const dateOf=n=>{const d=fromIso(S.plan.start);return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n-1)};
 const nice=(d,o={weekday:'short',month:'short',day:'numeric'})=>d.toLocaleDateString(undefined,o);
-const P=n=>{const[k,b,c,t,x]=PLAN[n-1];return{n,k,b,c,t,x}};
+// A day is its title chapter plus the chapters around it, read in Bible order.
+const P=n=>{const[k,b,c,t,x]=PLAN[n-1];return{n,k,b,c,t,all:[[b,c],...x].sort((p,q)=>p[0]-q[0]||p[1]-q[1])}};
+const DAYOF={};PLAN.forEach((p,i)=>{for(const[b,c]of[[p[1],p[2]],...p[4]])DAYOF[b+'.'+c]=i+1});
+const span=a=>[...new Set(a.map(x=>x[0]))].map(b=>chapters(b)==1?NAMES[b]:(b==18&&a.filter(x=>x[0]==b).length==1?'Psalm':NAMES[b])+' '+ranges(a.filter(x=>x[0]==b).map(x=>x[1]))).join(', ');
+const todo=(d,r=readSet(),after)=>{const l=d.all.filter(([b,c])=>!r.has(b+'.'+c)),i=after?d.all.findIndex(x=>x[0]==after[0]&&x[1]==after[1]):-1;return l.find(x=>d.all.indexOf(x)>i)||l[0]};
 const mins=a=>Math.max(1,Math.round(a.reduce((s,[b,c])=>s+BOOKS[b][1][c-1],0)*25/220));
 const doneCount=()=>Object.keys(S.plan.done).length;
-function toggleDay(n,to){if(to??!S.plan.done[n])S.plan.done[n]=iso(new Date());else delete S.plan.done[n];save('plan')}
+// Each chapter read is kept in plan.extra as book.chapter; a day is finished when all of its chapters are.
+const before={};
+function toggleDay(n,to=!S.plan.done[n]){const ks=P(n).all.map(x=>x.join('.'));if(to){before[n]=ks.filter(k=>S.plan.extra[k]);for(const k of ks)S.plan.extra[k]=1;S.plan.done[n]=iso(new Date())}
+  else{delete S.plan.done[n];for(const k of ks)if(!before[n]?.includes(k))delete S.plan.extra[k];delete before[n]}save('plan')}
+function toggleChapter(k){const n=DAYOF[k],r=readSet(),ks=P(n).all.map(x=>x.join('.')),to=!r.has(k);
+  if(to)S.plan.extra[k]=1;else{for(const x of ks)if(r.has(x))S.plan.extra[x]=1;delete S.plan.extra[k];delete S.plan.done[n]}delete before[n];
+  if(ks.every(x=>S.plan.extra[x]))S.plan.done[n]??=iso(new Date());save('plan');return to}
+// Two devices can each hold half of a day; together they finish it.
+function settle(){for(let n=1;n<=PLAN.length;n++)if(!S.plan.done[n]&&P(n).all.every(x=>S.plan.extra[x.join('.')]))S.plan.done[n]=iso(new Date())}
 function startPlan(d){S.plan.start=iso(d);save('plan');render();toast('Your year starts '+nice(d))}
 function slide(){let n=1;while(n<=365&&S.plan.done[n])n++;const t=new Date();S.plan.start=iso(new Date(t.getFullYear(),t.getMonth(),t.getDate()-n+1));save('plan');render();toast('Plan moved. Day '+n+' is today.')}
-const dayRow=n=>{const d=P(n);return`<li class="${d.k} ${n==dayNo()?'now':''}"><button class="tick" data-a="tick" data-n="${n}" aria-pressed="${!!S.plan.done[n]}" aria-label="Day ${n} finished">${TICK}</button><a href="#day-${n}"><b>${esc(d.t)}</b><span>${label(d.b,d.c)} · ${KINDS[d.k]}</span></a><span class="num">${S.plan.start?nice(dateOf(n),{month:'short',day:'numeric'}):'Day '+n}</span></li>`};
+const dayRow=n=>{const d=P(n);return`<li class="${d.k} ${n==dayNo()?'now':''}"><button class="tick" data-a="tick" data-n="${n}" aria-pressed="${!!S.plan.done[n]}" aria-label="Day ${n} finished">${TICK}</button><a href="#day-${n}"><b>${esc(d.t)}</b><span>${span(d.all)} · ${KINDS[d.k]}</span></a><span class="num">${S.plan.start?nice(dateOf(n),{month:'short',day:'numeric'}):'Day '+n}</span></li>`};
+const chapRow=([b,c],r)=>{const k=b+'.'+c;return`<li><button class="tick" data-a="chapter" data-r="${k}" aria-pressed="${r.has(k)}" aria-label="${label(b,c)} read">${TICK}</button><a href="${hashOf(b,c)}"><b>${label(b,c)}</b></a><span class="num">${mins([[b,c]])} min</span></li>`};
 
 /* ---------- screens ---------- */
 let pick=new Set(),route='today',only=null;
 function today(n){
-  const cur=dayNo(),asked=n;n=n||Math.min(365,Math.max(1,cur||1));const d=P(n),done=S.plan.done[n],wk=Math.floor((n-1)/7)*7+1;
+  const cur=dayNo(),asked=n;n=n||Math.min(365,Math.max(1,cur||1));const d=P(n),done=S.plan.done[n],rs=readSet(),got=d.all.filter(x=>rs.has(x.join('.'))).length,go=!done&&todo(d,rs)||d.all[0],wk=Math.floor((n-1)/7)*7+1;
   let behind=0;if(cur>1)for(let i=1;i<Math.min(cur,366);i++)if(!S.plan.done[i])behind++;
   const y=new Date().getFullYear(),jan=new Date(y+1,0,1),near=diff(new Date(),jan)<=45;
   const lead=!S.plan.start?'':cur<1?`<div class="notice"><p>Your year starts ${nice(fromIso(S.plan.start),{weekday:'long',month:'long',day:'numeric'})}. Here is a look at day ${n}.</p></div>`:behind&&!asked?`<div class="notice"><p>${behind} earlier ${behind==1?'day is':'days are'} still open. You can leave ${behind==1?'it':'them'}, or move the plan so you pick up where you stopped.</p><div class="row"><button data-a="slide">Move my plan to today</button></div></div>`:'';
   const mem=dueList(),olds=Object.values(S.notes).filter(x=>Date.now()-x.at>7*864e5).sort((a,b)=>a.at-b.at),old=olds.length&&olds[diff(new Date(2026,0,1),new Date())%olds.length];
   view.innerHTML=`<section class="hero ${d.k}"><svg viewBox="0 0 800 500" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">${SCENE[d.k]}</svg><div class="in">
-  <p>${S.plan.start?nice(dateOf(n),{weekday:'long',month:'long',day:'numeric'})+'<br>':''}Day ${n} of 365 · ${KINDS[d.k]}</p><h1>${esc(d.t)}</h1><p>${label(d.b,d.c)}, about ${mins([[d.b,d.c]])} min</p>
-  <div class="row"><a class="btn" href="${hashOf(d.b,d.c)}">Read ${label(d.b,d.c)}</a>${S.plan.start?`<button class="alt" data-a="tick" data-n="${n}" aria-pressed="${!!done}">${done?'Finished. Undo?':'Mark finished'}</button>`:`<button class="alt" data-a="begin">Start today</button>${near?'<button class="alt" data-a="jan">Start January 1</button>':''}`}</div></div></section>
+  <p>${S.plan.start?nice(dateOf(n),{weekday:'long',month:'long',day:'numeric'})+'<br>':''}Day ${n} of 365 · ${KINDS[d.k]}</p><h1>${esc(d.t)}</h1><p>${span(d.all)}, about ${mins(d.all)} min</p>
+  <div class="row"><a class="btn" href="${hashOf(...go)}">${got&&!done?'Continue with':'Read'} ${label(...go)}</a>${S.plan.start?`<button class="alt" data-a="tick" data-n="${n}" aria-pressed="${!!done}">${done?'Finished. Undo?':'Mark finished'}</button>`:`<button class="alt" data-a="begin">Start today</button>${near?'<button class="alt" data-a="jan">Start January 1</button>':''}`}</div></div></section>
   <div class="wrap wide cols"><div class="stackv" style="align-content:start;gap:30px">${lead}
+  ${d.all.length>1?`<section class="stackv"><h2>${asked&&n!=cur?'Reading for day '+n:"Today's reading"}</h2><ul class="days ${d.k}">${d.all.map(x=>chapRow(x,rs)).join('')}</ul></section>`:''}
   ${canSync()&&!me&&!LS.get('signedIn')&&!LS.get('hidesign')&&Object.keys(T).length>1?`<div class="notice"><b>Your notes are only on this device</b><p>Sign in with Google to keep them safe and see them on your other devices.</p><div class="row"><button class="main" data-a="settings">Sign in</button><button data-a="hidesign">Not now</button></div></div>`:''}
   <section class="stackv"><h2>Something to think about</h2><p class="ask">${esc(ASK[d.k][Math.floor((n-1)/7)%ASK[d.k].length])}</p><div class="row"><button class="main" data-a="reflect" data-n="${n}">Write about it</button></div></section>
-  ${mem.length?`<section class="stackv"><h2>Say it from memory</h2><p>${mem.slice(0,3).map(n=>refOf(n.b,n.c,n.vs)).join(', ')}${mem.length>3?` and ${mem.length-3} more`:''} ${mem.length==1?'is':'are'} ready to practice.</p><div class="row"><button data-a="session">Start practice</button></div></section>`:verses().length?'':`<section class="stackv"><h2>Learn a verse by heart</h2><p>A few minutes a day is enough, and the app remembers when to bring each verse back.</p><div class="row"><a class="btn" href="#memory">Choose a verse</a></div></section>`}
-  ${d.x.length?`<section class="stackv"><h2>Got more time?</h2><p class="quiet">${d.x.length==1?'This chapter goes':'These chapters go'} with today, about ${mins(d.x)} min. Read every one of these through the year and you will have finished the whole Bible.</p><div class="chips">${d.x.map(([b,c])=>`<a class="btn ${S.plan.extra[b+'.'+c]?'read':''}" href="${hashOf(b,c)}">${label(b,c)}</a>`).join('')}</div></section>`:''}</div>
+  ${mem.length?`<section class="stackv"><h2>Say it from memory</h2><p>${mem.slice(0,3).map(n=>refOf(n.b,n.c,n.vs)).join(', ')}${mem.length>3?` and ${mem.length-3} more`:''} ${mem.length==1?'is':'are'} ready to practice.</p><div class="row"><button data-a="session">Start practice</button></div></section>`:verses().length?'':`<section class="stackv"><h2>Learn a verse by heart</h2><p>A few minutes a day is enough, and the app remembers when to bring each verse back.</p><div class="row"><a class="btn" href="#memory">Choose a verse</a></div></section>`}</div>
   <section class="stackv" style="align-content:start"><h2>This week, in any order</h2><ul class="days">${Array.from({length:Math.min(7,366-wk)},(_,i)=>dayRow(wk+i)).join('')}</ul><div class="notice"><b>This week's challenge</b><p>${esc(WEEKLY[Math.floor((n-1)/7)%WEEKLY.length])}</p></div>${old?`<h2 style="margin-top:16px">From your notes</h2>${noteCard(old)}`:''}</section></div>`;
 }
 const lastRead=()=>LS.get('last',[42,1]);
 const hlSet=(b,c)=>new Set(S.hl[b+'.'+c]||[]),notedSet=(b,c)=>new Set(Object.values(S.notes).filter(n=>n.b===b&&n.c===c).flatMap(n=>n.vs||[]));
 function read(b,c,keep){
   LS.set('last',[b,c]);const prev=c>1?[b,c-1]:b?[b-1,chapters(b-1)]:null,next=c<chapters(b)?[b,c+1]:b<65?[b+1,1]:null;
-  const n=PLAN.findIndex(p=>p[1]==b&&p[2]==c)+1,ex=PLAN.findIndex(p=>p[4].some(x=>x[0]==b&&x[1]==c))+1,here=Object.values(S.notes).filter(x=>x.b===b&&x.c===c);
+  const k=b+'.'+c,n=DAYOF[k],d=P(n),rs=readSet(),isRead=rs.has(k),next1=S.plan.done[n]?null:todo(d,new Set([...rs,k]),[b,c]),at=d.all.findIndex(x=>x[0]==b&&x[1]==c)+1,main=Math.abs(n-dayNo())<8?'main':'',here=Object.values(S.notes).filter(x=>x.b===b&&x.c===c);
   const same=shown&&shown.b==b&&shown.c==c;if(!same)shown={b,c,lines:null};
   view.innerHTML=`<div class="wrap"><div class="rh">${prev?`<a class="btn" href="${hashOf(...prev)}" aria-label="Previous chapter, ${label(...prev)}">‹</a>`:'<span></span>'}<h1><button data-a="books" aria-label="Choose a chapter. Now at ${label(b,c)}">${label(b,c)} ▾</button></h1>${next?`<a class="btn" href="${hashOf(...next)}" aria-label="Next chapter, ${label(...next)}">›</a>`:'<span></span>'}</div>
   <div id="text"></div>
-  <div class="foot stackv">${n&&S.plan.start?`<button class="${Math.abs(n-dayNo())<8?'main':''}" data-a="tick" data-n="${n}">${S.plan.done[n]?'Day '+n+' is finished. Undo?':'Finish day '+n}</button>`:ex&&S.plan.start?`<button data-a="extra" data-r="${b}.${c}">${S.plan.extra[b+'.'+c]?'Marked as read. Undo?':'Mark this chapter as read'}</button>`:''}
+  <div class="foot stackv">${S.plan.start?`${d.all.length>1?`<p class="quiet">Day ${n}, chapter ${at} of ${d.all.length}</p>`:''}<div class="row">${isRead?`${next1?`<a class="btn ${main}" href="${hashOf(...next1)}">Next: ${label(...next1)}</a>`:''}<button data-a="chapter" data-r="${k}">${S.plan.done[n]?`Day ${n} is finished. Undo?`:'Marked as read. Undo?'}</button>`:`<button class="${main}" data-a="chapter" data-r="${k}" data-go="1">${next1?`Mark as read, then ${label(...next1)}`:`Finish day ${n}`}</button>`}</div>`:''}
   ${here.length?`<h2>Your notes here</h2><div>${here.sort((a,z)=>(a.vs?.[0]||0)-(z.vs?.[0]||0)).map(noteCard).join('')}</div>`:''}
   <p class="quiet small" id="src"></p></div></div>`;
   paint();
@@ -322,7 +336,7 @@ function plan(){const rs=readSet(),n=doneCount(),cur=dayNo(),ks=only?[only]:null
   view.innerHTML=`<div class="wrap wide stackv" style="gap:24px"><div class="rh" style="margin:0"><h1>${n?n+' of 365 days finished':'Your year'}</h1></div>
   <div class="yr" aria-label="All 365 days">${PLAN.map((p,i)=>`<a href="#day-${i+1}" class="${p[0]} ${S.plan.done[i+1]?'d':''} ${i+1==cur?'n':''}" aria-label="Day ${i+1}, ${esc(p[3])}" title="Day ${i+1}: ${esc(p[3])}"></a>`).join('')}</div>
   <div class="key">${Object.entries(KINDS).map(([k,t])=>`<span class="${k}">${t}</span>`).join('')}</div>
-  <p class="quiet">Every day is a different kind of reading from the day before. One main chapter keeps you moving, and the extra chapters fill in the rest of the Bible.</p>
+  <p class="quiet">Every day is a different kind of reading from the day before. The chapters add up to the whole Bible by day 365.</p>
   <section class="stackv"><h2>Your bookshelf</h2><p class="quiet">${rs.size?`${rs.size} of 1,189 chapters read. Each book fills up as you go.`:'Each book fills with color as you read it. Tap one to open it.'}</p>${shelf(0,39,rs)}${shelf(39,66,rs)}</section>
   <h2>The readings</h2><label>Show<select id="pk"><option value="">The next four weeks</option>${Object.entries(KINDS).map(([k,t])=>`<option value="${k}" ${k==only?'selected':''}>All of: ${t}</option>`).join('')}</select></label>
   <ul class="days">${chunk.map(dayRow).join('')}</ul></div>`}
@@ -370,8 +384,9 @@ const act={
   async signin(){try{const f=await loadFb();justIn=true;await f.signIn();if(dlg.open)dlg.close()}catch(e){justIn=false;const m=signMsg(e);if(m)toast(m)}},
   async signout(){const n=Object.keys(dirty).length;await fb.signOut();if(dlg.open)dlg.close();render(true);toast(n?'Signed out. Some changes had not reached your account and are still on this device.':'Signed out. Your notes are still on this device too.')},
   useaccount(){LS.set('uid',me.uid);dlg.close();justIn=true;follow()},hidesign(){LS.set('hidesign',1);render(true)},
-  tick(e){const n=+e.dataset.n,to=!S.plan.done[n];if(!S.plan.start){S.plan.start=iso(new Date())}toggleDay(n,to);render(true);toast(to?cheer(PLAN[n-1][1],`Day ${n} finished. That makes ${doneCount()}.`):`Day ${n} is open again`)},
-  extra(e){const k=e.dataset.r;const was=S.plan.extra[k];was?delete S.plan.extra[k]:S.plan.extra[k]=1;save('plan');render(true);const m=!was&&cheer(+k.split('.')[0],'');if(m)toast(m)},
+  tick(e){const n=+e.dataset.n,to=!S.plan.done[n],had=booksDone();if(!S.plan.start)S.plan.start=iso(new Date());toggleDay(n,to);render(true);toast(to?cheer(had,`Day ${n} finished. That makes ${doneCount()}.`):`Day ${n} is open again`)},
+  chapter(e){const k=e.dataset.r,n=DAYOF[k],had=booksDone(),was=S.plan.done[n];if(!S.plan.start)S.plan.start=iso(new Date());const to=toggleChapter(k),fin=S.plan.done[n]&&!was,go=e.dataset.go&&to&&!S.plan.done[n]&&todo(P(n),readSet(),k.split('.').map(Number));
+    if(go)location.hash=hashOf(...go);else render(true);const m=to&&cheer(had,fin?`Day ${n} finished. That makes ${doneCount()}.`:'',fin);if(m)toast(m)},
   begin(){startPlan(new Date())},jan(){startPlan(new Date(new Date().getFullYear()+1,0,1))},slide,
   reflect(e){const d=P(+e.dataset.n);editNote({b:d.b,c:d.c,vs:[],text:'',ask:ASK[d.k][Math.floor((d.n-1)/7)%ASK[d.k].length]})},
   new(){editNote({text:''})},books(){books()},book(e){const b=+e.dataset.b;chapters(b)==1?act.chap({dataset:{b,c:1}}):books(b)},chap(e){dlg.close();location.hash=hashOf(+e.dataset.b,+e.dataset.c)},

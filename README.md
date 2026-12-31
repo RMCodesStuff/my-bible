@@ -1,6 +1,6 @@
 # My Bible
 
-A clean personal Bible reader: quick quotes, notes, highlights, memory verse practice and a 365-day plan that covers every chapter once.
+A clean personal Bible reader: quick quotes, notes, highlights, memory verse practice and a 365-day plan that reads every chapter once.
 
 The whole Berean Standard Bible is included and is saved on the device for reading with no signal. With an ESV key, chapters open in the ESV whenever there is a connection.
 
