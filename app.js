@@ -31,8 +31,57 @@ const chain={},ROWS={notes:'note-',saved:'saved-'}; // these are kept one docume
 function save(part,id){
   if(cloud){const pre=ROWS[part],p=pre?pre+id:part,val=pre?S[part][id]:{v:S[part]};
     chain[p]=(chain[p]||Promise.resolve()).then(()=>{const d=cloud.db.doc(cloud.base+'/'+p);return val?d.set(structuredClone(pre?{note:val}:val)):d.delete()}).catch(e=>{console.error(e);toast('That did not save. Check your connection and try again.')});
-  }else if(!LS.set('data',S))toast('This browser is not letting the app save.');
+  }else{if(!LS.set('data',S))toast('This browser is not letting the app save.');track();push()}
 }
+
+/* ---------- account sync (website only) ----------
+   This device always keeps its own full copy. Everything saved is also split into small cells, each with the
+   time it last changed: n/<id> note, s/<id> memory verse, d/<day>, x/<chapter>, h/<verse>, p/start, f/<setting>.
+   Devices swap cells and the newer one wins, so edits made offline on two devices both survive. A deleted cell
+   stays as null so it is not brought back by another device. */
+const DEF={style:'inline',size:19};
+const CELL=/^(n\/\w+|s\/\w+|d\/\d+|x\/\d+\.\d+|h\/\d+\.\d+\.\d+|p\/start|f\/(style|size|ver))$/;
+let T={},dirty={},fb=null,me=null,live=false,stopWatch=null,sync={state:'out',at:0};
+function cells(){const o={};for(const id in S.notes)o['n/'+id]=S.notes[id];for(const id in S.saved)o['s/'+id]=S.saved[id];for(const n in S.plan.done)o['d/'+n]=S.plan.done[n];for(const k in S.plan.extra)o['x/'+k]=1;
+  for(const k in S.hl)for(const v of S.hl[k])o['h/'+k+'.'+v]=1;if(S.plan.start)o['p/start']=S.plan.start;for(const k of['style','size','ver'])if(S.prefs[k]!=null&&S.prefs[k]!==DEF[k])o['f/'+k]=S.prefs[k];
+  for(const k in o)o[k]=JSON.stringify(o[k]);return o}
+const keepSync=()=>{LS.set('cells',T);LS.set('dirty',dirty)};
+// Notices what changed since the last look and stamps it.
+function track(first){const now=cells(),t=Date.now();for(const k in now)if(T[k]?.j!==now[k]){T[k]={j:now[k],t:first?(k[0]=='n'||k[0]=='s'?JSON.parse(now[k]).at||1:1):Math.max(t,(T[k]?.t||0)+1)};dirty[k]=1}
+  for(const k in T)if(T[k].j!=null&&!(k in now)){T[k]={j:null,t:Math.max(t,T[k].t+1)};dirty[k]=1}keepSync()}
+function put(k,j){const v=j==null?null:JSON.parse(j),i=k.indexOf('/'),id=k.slice(i+1);
+  if(k[0]=='n'||k[0]=='s'){const box=k[0]=='n'?S.notes:S.saved;if(!v)delete box[id];else if(typeof v.text=='string'&&v.id===id&&(v.b==null||BOOKS[v.b]?.[1][v.c-1]))box[id]=v;else return false}
+  else if(k[0]=='d')v?S.plan.done[id]=String(v):delete S.plan.done[id];else if(k[0]=='x')v?S.plan.extra[id]=1:delete S.plan.extra[id];
+  else if(k[0]=='h'){const[b,c,n]=id.split('.').map(Number),q=b+'.'+c,h=new Set(S.hl[q]);v?h.add(n):h.delete(n);if(h.size)S.hl[q]=[...h].sort((a,z)=>a-z);else delete S.hl[q]}
+  else if(k=='p/start')S.plan.start=/^\d{4}-\d\d-\d\d$/.test(v)?v:null;else S.prefs[id]=v??DEF[id]}
+// Cells travel as {t: time, j: JSON or null}. Notes and verses get a document each, the rest share one per kind.
+const docOf=k=>'ns'.includes(k[0])?k.replace('/','-'):k[0]+'-all';
+function unpack(docs){const o={};for(const d in docs)for(const[k,c]of Object.entries(docs[d].c||{}))if(CELL.test(k)&&typeof c?.t=='number'&&(c.j===null||typeof c.j=='string'))o[k]={t:c.t,j:c.j};return o}
+function merge(remote){let changed=false;for(const k in remote){const a=T[k],z=remote[k];if(a&&a.j===z.j&&a.t===z.t){delete dirty[k];continue}
+    if(!a||z.t>=a.t){if(a?.j!==z.j){let ok=false;try{ok=put(k,z.j)!==false}catch{}if(!ok)continue;changed=true}T[k]=z;delete dirty[k]}else dirty[k]=1}
+  for(const k in T)if(!(k in remote))dirty[k]=1;
+  if(changed)LS.set('data',S);keepSync();return changed}
+let pushing=false;
+async function push(){if(!me||!live||pushing)return sayAccount();const ks=Object.keys(dirty);if(!ks.length){sync={state:'ok',at:Date.now()};return sayAccount()}
+  pushing=true;const docs={},sent={};for(const k of ks){(docs[docOf(k)]??={c:{}}).c[k]=T[k];sent[k]=T[k].t}sync.state='busy';sayAccount();let ok=true;
+  try{await fb.write(me.uid,docs);for(const k in sent)if(T[k].t===sent[k])delete dirty[k];keepSync()}catch(e){ok=false;console.error(e);sync.state='error'}
+  pushing=false;if(ok)push();else sayAccount()}
+function follow(){stopWatch?.();live=false;let first=true;stopWatch=fb.watch(me.uid,(docs,isLive)=>{live=isLive;if(!isLive)return sayAccount();
+    const changed=merge(unpack(docs));if(changed&&!dlg.open)render(true);else if(changed)stale=true;push();if(first){first=false;if(justIn){justIn=false;toast('Signed in. Your notes and progress are saved to your account.')}}},
+    e=>{console.error(e);live=false;sync.state='error';sayAccount()})}
+let stale=false,justIn=false,loadingFb=null;
+const canSync=()=>!IN_CLAUDE&&typeof FIREBASE!='undefined'&&!!FIREBASE;
+const loadFb=()=>loadingFb??=import('./fb.js').then(m=>{fb=m.connect(FIREBASE);fb.onUser(u=>{stopWatch?.();stopWatch=null;live=false;me=u;LS.set('signedIn',!!u);
+    if(!u){sync={state:'out',at:0};sayAccount();return}
+    const last=LS.get('uid');if(last&&last!=u.uid&&Object.keys(T).length)return openDlg(`<div class="stackv"><h2>Use this account here?</h2><p>This device holds notes from a different Google account. Continuing adds them to ${esc(u.email)}.</p><div class="row"><button class="main" data-a="useaccount">Add them</button><button data-a="signout">Sign out</button></div></div>`);
+    LS.set('uid',u.uid);sync.state='busy';sayAccount();follow()});return fb}).catch(e=>{loadingFb=null;throw e});
+const ago=t=>{const m=Math.round((Date.now()-t)/6e4);return m<1?'just now':m<60?m+' min ago':new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})};
+function accountHtml(){if(!canSync())return'';const n=Object.keys(dirty).length;
+  if(me)return`<h3>Your account</h3><p>${esc(me.email)}</p><p class="quiet small">${sync.state=='error'?'Your account could not be reached just now. Everything is still saved on this device and will be sent later.':!live?(n?`Waiting for a signal to save ${n} ${n==1?'change':'changes'}. Everything is safe on this device.`:'Waiting for a signal. Everything is safe on this device.'):n||sync.state=='busy'?'Saving…':'Everything is saved to your account. Last checked '+ago(sync.at)+'.'}</p><div class="row"><button data-a="signout">Sign out</button></div>`;
+  return`<h3>Keep your notes safe</h3><p class="quiet small">Sign in to save your notes, highlights, memory verses and reading progress to your own private account. They come back on any phone or computer where you sign in.</p><div class="row"><button class="main" data-a="signin">Sign in with Google</button></div>`}
+function sayAccount(){const e=$('#acct');if(e)e.innerHTML=accountHtml()}
+const signMsg=e=>/popup-closed|cancelled-popup/.test(e.code)?'':/popup-blocked/.test(e.code)?'Your browser blocked the Google window. Allow pop-ups for this site and try again.':/network/.test(e.code)||!navigator.onLine||e instanceof TypeError?'Signing in needs a signal. Try again when you are connected.':/unauthorized-domain/.test(e.code)?'This site is not on the approved list for sign-in yet.':'Google sign-in did not finish. Try again.';
+addEventListener('storage',e=>{if(e.key=='esvbible.data'&&!cloud){S=fix(LS.get('data',{}));T=LS.get('cells',{});dirty=LS.get('dirty',{});if(!dlg.open)render(true)}});
 // Anything written while the account could not be reached is moved over on the next good load.
 function adopt(){const l=LS.get('data');if(!l)return;for(const k in ROWS)for(const[id,n]of Object.entries(l[k]||{}))if(!S[k][id]){S[k][id]=n;save(k,id)}
   S.plan.start??=l.plan?.start??null;Object.assign(S.plan.done,{...l.plan?.done,...S.plan.done});Object.assign(S.plan.extra,l.plan?.extra);save('plan');
@@ -56,6 +105,7 @@ async function boot(){
     where='offline';
   }
   S=fix(LS.get('data',{}));
+  if(!IN_CLAUDE){const had=LS.get('cells');T=had||{};dirty=LS.get('dirty',{});track(!had);if(canSync()&&LS.get('signedIn'))loadFb().catch(()=>{sync.state='error'})}
 }
 
 /* ---------- references ---------- */
@@ -181,7 +231,7 @@ function drawWords(){const w=game.words;$('#lw').innerHTML=w.map((x,i)=>i<game.i
 function typed(c){const w=letter(game.words[game.i]||'');if(!w)return;c=c.normalize('NFD')[0].toLowerCase();if(!/[a-z0-9]/.test(c))return;
   if(c==w)game.i++;else{game.miss.add(game.i);const e=$('#lw .next');e?.classList.add('no');return}
   skip();over()?practice():drawWords()}
-function grade(ok){const n=S.saved[game.id],due=isDue(n),box=n.box||0;
+function grade(ok){const n=S.saved[game.id];if(!n)return finishSession();const due=isDue(n),box=n.box||0;
   if(ok){n.n=(n.n||0)+1;if(due){n.box=Math.min(GAPS.length,box+1);n.due=iso(later(GAPS[n.box-1]))}game.passed++}else{n.box=Math.max(0,box-1);n.due=iso(later(1))}
   n.last=Date.now();save('saved',n.id);game.at++;game.at<game.total?load():finishSession(n)}
 function finishSession(n){const g=game;game=null;if(dlg.open)dlg.close();render(true);if(!g)return;toast(g.total>1?`${g.passed} of ${g.total} verses known today`:n?`${refOf(n.b,n.c,n.vs)} comes back ${n.due==iso(later(1))?'tomorrow':nice(fromIso(n.due))}`:'')}
@@ -227,6 +277,7 @@ function today(n){
   <p>${S.plan.start?nice(dateOf(n),{weekday:'long',month:'long',day:'numeric'})+'<br>':''}Day ${n} of 365 · ${KINDS[d.k]}</p><h1>${esc(d.t)}</h1><p>${label(d.b,d.c)}, about ${mins([[d.b,d.c]])} min</p>
   <div class="row"><a class="btn" href="${hashOf(d.b,d.c)}">Read ${label(d.b,d.c)}</a>${S.plan.start?`<button class="alt" data-a="tick" data-n="${n}" aria-pressed="${!!done}">${done?'Finished. Undo?':'Mark finished'}</button>`:`<button class="alt" data-a="begin">Start today</button>${near?'<button class="alt" data-a="jan">Start January 1</button>':''}`}</div></div></section>
   <div class="wrap wide cols"><div class="stackv" style="align-content:start;gap:30px">${lead}
+  ${canSync()&&!me&&!LS.get('signedIn')&&!LS.get('hidesign')&&Object.keys(T).length>1?`<div class="notice"><b>Your notes are only on this device</b><p>Sign in with Google to keep them safe and see them on your other devices.</p><div class="row"><button class="main" data-a="settings">Sign in</button><button data-a="hidesign">Not now</button></div></div>`:''}
   <section class="stackv"><h2>Something to think about</h2><p class="ask">${esc(ASK[d.k][Math.floor((n-1)/7)%ASK[d.k].length])}</p><div class="row"><button class="main" data-a="reflect" data-n="${n}">Write about it</button></div></section>
   ${mem.length?`<section class="stackv"><h2>Say it from memory</h2><p>${mem.slice(0,3).map(n=>refOf(n.b,n.c,n.vs)).join(', ')}${mem.length>3?` and ${mem.length-3} more`:''} ${mem.length==1?'is':'are'} ready to practice.</p><div class="row"><button data-a="session">Start practice</button></div></section>`:verses().length?'':`<section class="stackv"><h2>Learn a verse by heart</h2><p>A few minutes a day is enough, and the app remembers when to bring each verse back.</p><div class="row"><a class="btn" href="#memory">Choose a verse</a></div></section>`}
   ${d.x.length?`<section class="stackv"><h2>Got more time?</h2><p class="quiet">${d.x.length==1?'This chapter goes':'These chapters go'} with today, about ${mins(d.x)} min. Read every one of these through the year and you will have finished the whole Bible.</p><div class="chips">${d.x.map(([b,c])=>`<a class="btn ${S.plan.extra[b+'.'+c]?'read':''}" href="${hashOf(b,c)}">${label(b,c)}</a>`).join('')}</div></section>`:''}</div>
@@ -282,11 +333,12 @@ let draft=null;
 function editNote(n){draft={...n};LS.set('draft',draft);openDlg(`<form id="nform"><h2>${n.b!=null?refOf(n.b,n.c,n.vs):'New note'}</h2>${n.ask?`<p class="quiet">${esc(n.ask)}</p>`:''}<textarea id="nt" rows="9" aria-label="Your note" placeholder="Write what you noticed. Add a tag like #prayer to find it later.">${esc(n.text||'')}</textarea>${n.b!=null&&n.vs?.length&&shown?.lines&&shown.b==n.b&&shown.c==n.c?'<div class="row"><button type="button" data-a="insert">Add the verse text</button></div>':''}<div class="row"><button class="main" type="submit">Save note</button><button type="button" data-a="cancel">Cancel</button></div></form>`);const t=$('#nt');t.focus();t.setSelectionRange(t.value.length,t.value.length)}
 function endDraft(){draft=null;LS.del('draft');if(dlg.open)dlg.close()}
 function books(b){const rs=readSet();openDlg(b==null?`<h2>Choose a book</h2><div class="sect"><h3>Old Testament</h3><div class="books">${NAMES.slice(0,39).map((n,i)=>`<button data-a="book" data-b="${i}">${n}</button>`).join('')}</div></div><div class="sect"><h3>New Testament</h3><div class="books">${NAMES.slice(39).map((n,i)=>`<button data-a="book" data-b="${i+39}">${n}</button>`).join('')}</div></div>`:`<div class="rh"><h2>${NAMES[b]}</h2><button data-a="books">All books</button></div><div class="grid">${BOOKS[b][1].map((_,i)=>`<button data-a="chap" data-b="${b}" data-c="${i+1}" class="${rs.has(b+'.'+(i+1))?'sel':''}" aria-label="Chapter ${i+1}${rs.has(b+'.'+(i+1))?', read':''}">${i+1}</button>`).join('')}</div>`);dlg.scrollTop=0}
-function settings(){openDlg(`<div class="rh" style="margin:0"><h2>Settings</h2><button data-a="close">Done</button></div>
-  ${IN_CLAUDE?'':`<form class="sect" id="kform"><label>ESV key<input id="key-esv" type="password" autocomplete="off" value="${esc(key())}" placeholder="Paste your key"></label><p class="quiet small">Free for personal use from <a href="https://api.esv.org/account/create-application/" target="_blank" rel="noopener">api.esv.org</a>. It stays in this browser and is never part of a backup.</p><div class="row"><button class="main">Save key</button></div></form>`}
+function settings(){if(canSync()&&navigator.onLine)loadFb().catch(()=>{});openDlg(`<div class="rh" style="margin:0"><h2>Settings</h2><button data-a="close">Done</button></div>
+  ${canSync()?`<div class="sect" id="acct">${accountHtml()}</div>`:''}
+  ${IN_CLAUDE?'':`<form class="sect" id="kform"><label>ESV key<input id="key-esv" type="password" autocomplete="off" value="${esc(key())}" placeholder="Paste your key"></label><p class="quiet small">Free for personal use from <a href="https://api.esv.org/account/create-application/" target="_blank" rel="noopener">api.esv.org</a>. It stays in this browser and is never part of a backup or your account.</p><div class="row"><button class="main">Save key</button></div></form>`}
   <div class="sect"><label>Reading text size<input id="sz" type="range" min="16" max="28" value="${+S.prefs.size||19}" style="padding:0"></label><label>Plan start date<input id="sd" type="date" value="${esc(S.plan.start||'')}"></label></div>
   <div class="sect"><h3>Offline Bible</h3><p class="quiet small" id="off">${IN_CLAUDE?'The Berean Bible is built into this app. Opening it with no signal at all needs the website version.':offText()}</p></div>
-  <div class="sect"><h3>Backup</h3><p class="quiet small">${where=='account'?'Your notes are saved privately to your Claude account and follow you between devices.':where=='offline'?'Your account storage could not be reached, so changes are only being saved on this device.':'Your notes are saved in this browser on this device. Copy a backup now and then.'}</p><div class="row"><button data-a="backup">Copy backup</button><button data-a="restore">Restore backup</button></div></div>
+  <div class="sect"><h3>Backup</h3><p class="quiet small">${where=='account'?'Your notes are saved privately to your Claude account and follow you between devices.':where=='offline'?'Your account storage could not be reached, so changes are only being saved on this device.':canSync()?'A backup is a copy of everything as text, for your own files.':'Your notes are saved in this browser on this device. Copy a backup now and then.'}</p><div class="row"><button data-a="backup">Copy backup</button><button data-a="restore">Restore backup</button></div></div>
   <div class="sect small quiet"><p>Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. ESV Text Edition: 2025. Used by permission. All rights reserved. <a href="https://www.esv.org" target="_blank" rel="noopener">www.esv.org</a></p><p>${VERS.bsb.src} Text release 5.24 from BSB Publishing.</p><p>The reading plan, day titles and questions were written for this app.</p></div>`)}
 let tt;function toast(m,undo,go){clearTimeout(tt);const t=$('#toast');t.textContent=m;if(undo){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{undo();t.textContent=''};t.append(b)}if(go){const b=document.createElement('button');b.textContent='Practice now';b.onclick=()=>{t.textContent='';go()};t.append(b)}tt=setTimeout(()=>t.textContent='',undo||go?8000:3200)}
 async function search(q){route='search';drawBar();setTabs();const run=search.n=(search.n||0)+1;view.innerHTML='<p class="wrap quiet">Searching…</p>';let list,total,ver='esv',note='';
@@ -315,6 +367,9 @@ document.addEventListener('keydown',e=>{if((e.key=='Enter'||e.key==' ')&&e.targe
 const sel=()=>[...pick].sort((a,b)=>a-b);
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const act={
+  async signin(){try{const f=await loadFb();justIn=true;await f.signIn();if(dlg.open)dlg.close()}catch(e){justIn=false;const m=signMsg(e);if(m)toast(m)}},
+  async signout(){const n=Object.keys(dirty).length;await fb.signOut();if(dlg.open)dlg.close();render(true);toast(n?'Signed out. Some changes had not reached your account and are still on this device.':'Signed out. Your notes are still on this device too.')},
+  useaccount(){LS.set('uid',me.uid);dlg.close();justIn=true;follow()},hidesign(){LS.set('hidesign',1);render(true)},
   tick(e){const n=+e.dataset.n,to=!S.plan.done[n];if(!S.plan.start){S.plan.start=iso(new Date())}toggleDay(n,to);render(true);toast(to?cheer(PLAN[n-1][1],`Day ${n} finished. That makes ${doneCount()}.`):`Day ${n} is open again`)},
   extra(e){const k=e.dataset.r;const was=S.plan.extra[k];was?delete S.plan.extra[k]:S.plan.extra[k]=1;save('plan');render(true);const m=!was&&cheer(+k.split('.')[0],'');if(m)toast(m)},
   begin(){startPlan(new Date())},jan(){startPlan(new Date(new Date().getFullYear()+1,0,1))},slide,
@@ -359,6 +414,7 @@ document.addEventListener('submit',e=>{const f=e.target.id;if(f=='go')return;e.p
     for(const[id,n]of Object.entries(j.saved||{}))if(/^\w+$/.test(id)&&typeof n?.text=='string'&&BOOKS[n.b]?.[1][n.c-1]&&Array.isArray(n.vs)&&n.vs.length){S.saved[id]={id,b:+n.b,c:+n.c,vs:n.vs.map(Number),text:n.text,ver:n.ver=='bsb'?'bsb':'esv',at:+n.at||Date.now(),n:+n.n||0,last:+n.last||0,box:Math.max(0,Math.min(7,+n.box||0)),...(/^\d{4}-\d\d-\d\d$/.test(n.due)?{due:n.due}:{})};save('saved',id)}
     const b=j.plan||{};if(/^\d{4}-\d\d-\d\d$/.test(b.start))S.plan.start??=b.start;for(const k of['done','extra'])for(const x in b[k]||{})if(/^[\d.]+$/.test(x))S.plan[k][x]??=k=='done'?String(b[k][x]):1;save('plan');
     for(const[k,v]of Object.entries(j.hl||{})){const[x,y]=k.split('.').map(Number);if(BOOKS[x]?.[1][y-1])S.hl[k]=[...new Set([...(S.hl[k]||[]),...v.map(Number)])].sort((p,q)=>p-q)}save('hl');dlg.close();render();toast('Backup restored')}});
+dlg.addEventListener('close',()=>{if(stale){stale=false;render(true)}});
 dlg.addEventListener('cancel',e=>{if(draft){e.preventDefault();if(!$('#nt').value.trim())endDraft()}});
 let shownDay=iso(new Date());addEventListener('visibilitychange',()=>{if(!document.hidden&&iso(new Date())!=shownDay){shownDay=iso(new Date());if(!dlg.open)render(true)}});
 if(!IN_CLAUDE&&/^https?:/.test(location.protocol)){const l=document.createElement('link');l.rel='manifest';l.href='manifest.webmanifest';document.head.append(l);if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}
