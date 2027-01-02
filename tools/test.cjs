@@ -35,7 +35,8 @@ await p.click('#gear');await p.click('text=Copy backup');await p.waitForTimeout(
 for(const c of [1,2,4,5,6,7,8,9,10,11,12]){await p.fill('#ref','john '+c);await p.press('#ref','Enter');await p.waitForSelector('.text')&&await p.waitForTimeout(40)}
 const held=await p.evaluate(()=>JSON.parse(localStorage['esvbible.text']).reduce((a,x)=>a+BOOKS[x.b][1][x.c-1],0));console.log('cached verses',held);assert(held<=500);
 // Claude mode with a fake private store
-const fake=()=>{const m=JSON.parse(sessionStorage.m||'{}');let cb;const fire=()=>{sessionStorage.m=JSON.stringify(m);cb&&cb({metadata:{fromCache:false},docs:Object.entries(m).map(([k,v])=>({id:k.split('/').pop(),exists:true,data:()=>Object.freeze(structuredClone(v))}))})};
+// The clock starts on 20 December so the January 1 start is on offer whatever day the test runs.
+const fake=()=>{const D=Date,off=new D(2026,11,20,9)-D.now();window.Date=class extends D{constructor(...a){a.length?super(...a):super(D.now()+off)}static now(){return D.now()+off}};const m=JSON.parse(sessionStorage.m||'{}');let cb;const fire=()=>{sessionStorage.m=JSON.stringify(m);cb&&cb({metadata:{fromCache:false},docs:Object.entries(m).map(([k,v])=>({id:k.split('/').pop(),exists:true,data:()=>Object.freeze(structuredClone(v))}))})};
  const db={collection:()=>({onSnapshot(f){cb=f;setTimeout(fire,20)}}),doc:k=>({set:async v=>{m[k]=v;fire()},delete:async()=>{delete m[k];fire()}})};window.claude={use:async n=>n=='db'?db:n=='user'?{id:async()=>'u1'}:null}};
 p=await mk({viewport:{width:390,height:844},colorScheme:'dark'},fake);
 await p.click('text=Start January 1');await p.waitForSelector('text=Your year starts');
