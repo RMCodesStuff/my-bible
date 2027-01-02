@@ -2,7 +2,7 @@
 
 A clean personal Bible reader: quick quotes, notes, highlights, memory verse practice and a 365-day plan that reads every chapter once.
 
-The whole Berean Standard Bible is included and is saved on the device for reading with no signal. With an ESV key, chapters open in the ESV whenever there is a connection.
+The whole Berean Standard Bible is included and is saved on the device for reading with no signal. The app never asks for anything else. With an optional ESV key added in Settings, chapters open in the ESV whenever there is a connection.
 
 It is a static site with no build step. Open **Settings** and paste a free [ESV API key](https://api.esv.org/account/create-application/). The key stays in that browser and is never in this repository.
 

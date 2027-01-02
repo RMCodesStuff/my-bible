@@ -120,7 +120,6 @@ function parseRef(q){const m=q.trim().replace(/[–—]/g,'-').match(/^((?:[123]
   for(const p of (v||'').split(',')){const r=p.match(/(\d+)(?:\s*-\s*(\d+))?/);if(r)for(let i=Math.max(1,+r[1]);i<=Math.min(max,+(r[2]||r[1]));i++)vs.add(i)}
   return{b,c,vs:[...vs]}}
 const hashOf=(b,c)=>'#read-'+BOOKS[b][0].toLowerCase()+'-'+c;
-const esvLink=(b,c,vs)=>'https://www.esv.org/'+encodeURIComponent(refOf(b,c,vs).replace(/ /g,'+')).replace(/%2B/g,'+').replace(/%3A/g,':').replace(/%2C/g,',')+'/';
 
 /* ---------- Berean Standard Bible: public domain, complete, and shipped with the app ---------- */
 const VERS={esv:{tag:'ESV',src:'Scripture is from the ESV® Bible. <a href="https://www.esv.org" target="_blank" rel="noopener">www.esv.org</a>'},bsb:{tag:'BSB',src:'Scripture is from the Berean Standard Bible, which is in the public domain. <a href="https://berean.bible" target="_blank" rel="noopener">berean.bible</a>'}};
@@ -128,7 +127,6 @@ const bsb={};
 const bsbBook=b=>bsb[b]??=fetch('bsb/'+b+'.json').then(r=>{if(!r.ok)throw Error('The Berean text did not load.');return r.json()}).catch(e=>{delete bsb[b];throw e});
 const bsbChapter=async(b,c)=>(await bsbBook(b))[c-1];
 const useEsv=()=>!IN_CLAUDE&&!!key()&&S.prefs.ver!='bsb';
-const unreachable=e=>e instanceof TypeError||e.name=='TimeoutError'||e.name=='AbortError';
 // Keeps all 66 books on the device so reading and search work with no signal.
 const TEXT_CACHE='bsbtext-1';let saved=-1;
 const offText=()=>saved<0?'This browser cannot keep the Bible offline.':saved<66?`Saving the Berean Bible for offline reading: ${saved} of 66 books.`:'The whole Berean Bible is saved on this device and works with no signal.';
@@ -177,17 +175,12 @@ function verseText(vs,nums,sep=' '){let o='',last=0;for(const l of shown?.lines|
 // Quotes inside quotes: drop marks whose partner is outside the selection, then nest the rest.
 function nest(t){const st=[],drop=new Set();[...t].forEach((c,i)=>{if(c=='“')st.push(i);else if(c=='”'){if(st.length)st.pop();else drop.add(i)}});st.forEach(i=>drop.add(i));
   return[...t].map((c,i)=>drop.has(i)?'':c=='“'?'‘':c=='”'?'’':c).join('')}
-// Tidies text pasted from a Bible site: verse numbers, a trailing "ESV", and straight quotes.
-function tidy(t,vs){t=t.replace(/\s+/g,' ').replace(/\[\d+\]\s*/g,'').replace(/\s*\(?ESV\)?\s*$/,'').trim();
-  if(vs.length&&new RegExp('^'+vs[0]+'(?!\\d)').test(t)){let at=0;for(const v of vs){const m=t.slice(at).match(new RegExp('(^|[^\\d])'+v+'\\s?(?=[“‘"\'A-Za-z])'));if(m){const i=at+m.index+m[1].length;t=t.slice(0,i)+t.slice(i+m[0].length-m[1].length);at=i}}}
-  return t.replace(/(^|[\s(‘])"/g,'$1“').replace(/"/g,'”').replace(/(\w)'(\w)/g,'$1’$2').replace(/ +/g,' ').trim()}
 const STYLES={inline:'“Verse” (John 3:16, @)',first:'John 3:16 (@), then the verse',numbers:'With verse numbers',lines:'Keep poetry lines'};
 function quote(b,c,vs,text,ver=shown?.ver||'esv'){const tag=VERS[ver].tag,ref=refOf(b,c,vs),st=S.prefs.style,has=!text;
   const body=text||verseText(vs,st=='numbers',st=='lines'?'\n':' ');
   if(st=='first')return ref+` (${tag})\n`+body;if(st=='numbers'||(st=='lines'&&has))return body+'\n'+ref+` (${tag})`;return'“'+nest(body)+'” ('+ref+`, ${tag})`}
 async function copy(t,msg){try{await navigator.clipboard.writeText(t);toast(msg)}catch{openDlg(`<form><h2>Copy this</h2><textarea id="cp" rows="8">${esc(t)}</textarea><button type="button" data-a="close" class="main">Done</button></form>`);$('#cp').select()}}
 
-function pasteForm(saving){const{b,c}=shown,vs=sel(),ref=refOf(b,c,vs);openDlg(`<form id="qform"><h2>${ref}</h2><p class="quiet">Copy the verse from <a target="_blank" rel="noopener" href="${esvLink(b,c,vs)}">ESV.org</a> and paste it here. Verse numbers are taken out and the reference is added for you.</p><textarea id="qt" rows="6" aria-label="Verse text"></textarea><div class="row"><button class="${saving?'':'main'}" value="copy" ${saving?'type="submit"':''}>Copy finished quote</button><button class="${saving?'main':''}" value="save">Memorize it</button><button type="button" data-a="close">Cancel</button></div>${saving?`<p class="quiet">No signal, or happy with another wording?</p><div class="row"><button type="button" data-a="usebsb">Learn it in the Berean Bible</button></div>`:''}</form>`)}
 
 /* ---------- saved verses and practice ---------- */
 function keepVerse(b,c,vs,text,ver){if(!text)return toast('The Berean Bible leaves that verse out of its main text. Pick another.');const held=verses().filter(x=>x.ver!='bsb').reduce((a,x)=>a+x.vs.length,0);if(ver=='esv'&&held+vs.length>SAVE_MAX)return toast(`You can save up to ${SAVE_MAX} ESV verses, to stay inside Crossway's limits. Remove one first.`);
@@ -310,21 +303,22 @@ function read(b,c,keep){
   <p class="quiet small" id="src"></p></div></div>`;
   paint();
 }
-async function paint(){const box=$('#text'),{b,c}=shown;if(!box)return;const mine=shown,link=`<a target="_blank" rel="noopener" href="${esvLink(b,c)}">Read this chapter in the ESV</a>`;
-  if(!mine.lines){box.innerHTML='<p class="quiet">Loading…</p>';let raw,ver='esv',why='';
-    if(useEsv())try{raw=await chapterText(b,c)}catch(e){why=!navigator.onLine?'You are offline, so this is the Berean Bible. The ESV returns when you have a signal.':unreachable(e)?'The ESV did not answer, so this is the Berean Bible. If this keeps happening, check your ESV key in Settings.':e.message+' Until then, this is the Berean Bible.'}
+let asked=false; // true when the person has just chosen the ESV, the only time its errors are shown
+async function paint(){const box=$('#text'),{b,c}=shown;if(!box)return;const mine=shown;
+  if(!mine.lines){box.innerHTML='<p class="quiet">Loading…</p>';let raw,ver='esv';
+    if(useEsv())try{raw=await chapterText(b,c)}catch(e){if(asked)toast(navigator.onLine&&!(e instanceof TypeError)?e.message:'The ESV did not answer, so this is the Berean Bible.')}asked=false;
     if(!raw)try{raw=await bsbChapter(b,c);ver='bsb'}catch{}
     if(shown!==mine||!$('#text'))return;
     if(!raw){mine.lines=null;$('#text').innerHTML=`<div class="stackv"><div class="notice"><p>This chapter has not been saved on this device yet and there is no signal. You can still mark verses and write notes.</p><div class="row"><button data-a="retry">Try again</button></div></div><div class="grid" role="group" aria-label="Verses">${Array.from({length:BOOKS[b][1][c-1]},(_,i)=>`<button data-v="${i+1}">${i+1}</button>`).join('')}</div></div>`;return marks()}
-    mine.lines=parseText(raw);mine.ver=ver;mine.why=why}
+    mine.lines=parseText(raw);mine.ver=ver}
   $('#src').innerHTML=VERS[mine.ver].src;
-  const top=mine.why?`<div class="notice" style="margin-bottom:22px"><p>${esc(mine.why)}</p></div>`:IN_CLAUDE?`<p class="quiet small ver">Berean Standard Bible · ${link}</p>`:key()?`<div class="seg ver" role="group" aria-label="Bible version"><button data-a="ver" data-w="esv" aria-pressed="${mine.ver=='esv'}">ESV</button><button data-a="ver" data-w="bsb" aria-pressed="${mine.ver=='bsb'}">Berean</button></div>`:'';
+  const top=!IN_CLAUDE&&key()?`<div class="seg ver" role="group" aria-label="Bible version"><button data-a="ver" data-w="esv" aria-pressed="${mine.ver=='esv'}">ESV</button><button data-a="ver" data-w="bsb" aria-pressed="${mine.ver=='bsb'}">Berean</button></div>`:'';
   const seen=new Set();$('#text').innerHTML=top+'<div class="text">'+shown.lines.map(l=>{if(l.head)return`<h2 class="sub">${esc(l.parts[0].t)}</h2>`;const tag=l.poem?'div':'p',h=l.parts.map(p=>{if(!p.v)return esc(p.t);const f=!seen.has(p.v);seen.add(p.v);return`<span class="v" data-v="${p.v}" ${f?'role="button" tabindex="0"':''}>${p.n?`<sup>${p.v}</sup>`:''}${esc(p.t)}</span>`}).join('');
     return`<${tag} class="${l.parts.every(p=>!p.v)?'pre ':''}${l.poem?'pl ':''}${l.gap?'gap':''}" ${l.poem?`style="--l:${l.lvl}"`:''}>${h}</${tag}>`}).join('')+'</div>';marks(true)}
 function marks(scroll){if(!shown)return;const h=hlSet(shown.b,shown.c),n=notedSet(shown.b,shown.c);document.querySelectorAll('#text [data-v]').forEach(e=>{const v=+e.dataset.v,s=pick.has(v);e.classList.toggle('sel',s);e.classList.toggle('hl',h.has(v));e.classList.toggle('nt',n.has(v));if(e.matches('button,[role]'))e.setAttribute('aria-pressed',s)});
   if(scroll&&pick.size)document.querySelector('#text [data-v="'+Math.min(...pick)+'"]')?.scrollIntoView({block:'center'});drawBar()}
 function drawBar(){bar.hidden=!pick.size||route!='read';if(bar.hidden)return;const vs=[...pick],h=hlSet(shown.b,shown.c),all=vs.every(v=>h.has(v));
-  bar.innerHTML=`<div class="row"><strong>${refOf(shown.b,shown.c,vs)}<button data-a="clear" aria-label="Clear selection">Clear</button></strong><button class="main" data-a="copy">${shown.lines?'Copy':'Quote'}</button><button data-a="note">Note</button><button data-a="save">Memorize</button><button data-a="hl">${all?'Unmark':'Highlight'}</button>${shown.lines&&navigator.share&&!IN_CLAUDE?'<button data-a="share">Share</button>':''}${shown.ver=='bsb'&&(IN_CLAUDE||!key())?'<button data-a="esvquote">Quote ESV</button>':''}<select id="qs" aria-label="Quote style">${Object.entries(STYLES).map(([k,t])=>`<option value="${k}" ${k==S.prefs.style?'selected':''}>${t.replace('@',VERS[shown.ver||'esv'].tag)}</option>`).join('')}</select></div>`}
+  bar.innerHTML=`<div class="row"><strong>${refOf(shown.b,shown.c,vs)}<button data-a="clear" aria-label="Clear selection">Clear</button></strong><button class="main" data-a="copy">Copy</button><button data-a="note">Note</button><button data-a="save">Memorize</button><button data-a="hl">${all?'Unmark':'Highlight'}</button>${shown.lines&&navigator.share&&!IN_CLAUDE?'<button data-a="share">Share</button>':''}<select id="qs" aria-label="Quote style">${Object.entries(STYLES).map(([k,t])=>`<option value="${k}" ${k==S.prefs.style?'selected':''}>${t.replace('@',VERS[shown.ver||'esv'].tag)}</option>`).join('')}</select></div>`}
 const noteCard=n=>`<article class="note"><div class="row"><b>${n.b!=null?`<a href="${hashOf(n.b,n.c)}" data-a="jump" data-id="${n.id}">${refOf(n.b,n.c,n.vs)}</a>`:'Note'}</b><span class="quiet small">${nice(new Date(n.at),{month:'short',day:'numeric',year:'numeric'})}</span></div><p>${esc(n.text)}</p><div class="row" style="justify-content:flex-start"><button class="link" data-a="edit" data-id="${n.id}">Edit</button><button class="link" data-a="copynote" data-id="${n.id}">Copy</button><button class="link warn" data-a="del" data-id="${n.id}">Delete</button></div></article>`;
 let find='';
 function notes(){view.innerHTML=`<div class="wrap"><div class="rh"><h1>Notes</h1><button class="main" data-a="new">New note</button></div><input id="nf" type="search" aria-label="Search notes" placeholder="Search your notes" value="${esc(find)}"><div id="nl"></div></div>`;noteList()}
@@ -353,14 +347,14 @@ function settings(){if(canSync()&&navigator.onLine)loadFb().catch(()=>{});openDl
   <div class="sect"><label>Reading text size<input id="sz" type="range" min="16" max="28" value="${+S.prefs.size||19}" style="padding:0"></label><label>Plan start date<input id="sd" type="date" value="${esc(S.plan.start||'')}"></label></div>
   <div class="sect"><h3>Offline Bible</h3><p class="quiet small" id="off">${IN_CLAUDE?'The Berean Bible is built into this app. Opening it with no signal at all needs the website version.':offText()}</p></div>
   <div class="sect"><h3>Backup</h3><p class="quiet small">${where=='account'?'Your notes are saved privately to your Claude account and follow you between devices.':where=='offline'?'Your account storage could not be reached, so changes are only being saved on this device.':canSync()?'A backup is a copy of everything as text, for your own files.':'Your notes are saved in this browser on this device. Copy a backup now and then.'}</p><div class="row"><button data-a="backup">Copy backup</button><button data-a="restore">Restore backup</button></div></div>
-  <div class="sect small quiet"><p>Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. ESV Text Edition: 2025. Used by permission. All rights reserved. <a href="https://www.esv.org" target="_blank" rel="noopener">www.esv.org</a></p><p>${VERS.bsb.src} Text release 5.24 from BSB Publishing.</p><p>The reading plan, day titles and questions were written for this app.</p></div>`)}
+  <div class="sect small quiet">${key()||verses().some(n=>n.ver!='bsb')?`<p>Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. ESV Text Edition: 2025. Used by permission. All rights reserved. <a href="https://www.esv.org" target="_blank" rel="noopener">www.esv.org</a></p>`:''}<p>${VERS.bsb.src} Text release 5.24 from BSB Publishing.</p><p>The reading plan, day titles and questions were written for this app.</p></div>`)}
 let tt;function toast(m,undo,go){clearTimeout(tt);const t=$('#toast');t.textContent=m;if(undo){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{undo();t.textContent=''};t.append(b)}if(go){const b=document.createElement('button');b.textContent='Practice now';b.onclick=()=>{t.textContent='';go()};t.append(b)}tt=setTimeout(()=>t.textContent='',undo||go?8000:3200)}
-async function search(q){route='search';drawBar();setTabs();const run=search.n=(search.n||0)+1;view.innerHTML='<p class="wrap quiet">Searching…</p>';let list,total,ver='esv',note='';
-  if(useEsv()&&navigator.onLine)try{const j=await api('search',{q,'page-size':30});list=(j.results||[]).map(x=>({ref:x.reference,t:x.content}));total=+j.total_results||0}catch(e){note=unreachable(e)?'The ESV did not answer, so these are from the Berean Bible.':e.message}
+async function search(q){route='search';drawBar();setTabs();const run=search.n=(search.n||0)+1;view.innerHTML='<p class="wrap quiet">Searching…</p>';let list,total,ver='esv';
+  if(useEsv()&&navigator.onLine)try{const j=await api('search',{q,'page-size':30});list=(j.results||[]).map(x=>({ref:x.reference,t:x.content}));total=+j.total_results||0}catch{}
   if(!list)try{ver='bsb';const all=await bsbSearch(q);total=all.length;list=all.slice(0,60).map(x=>({ref:refOf(x.b,x.c,[x.v]),t:x.t}))}catch{list=null}
   if(route!='search'||run!=search.n)return;
   if(!list){view.innerHTML='<p class="wrap">Search needs the Berean text, and it is not saved on this device yet. Connect once and try again.</p>';return}
-  view.innerHTML=`<div class="wrap"><h2>${total.toLocaleString()} ${total==1?'result':'results'} for “${esc(q)}”</h2><p class="quiet">${note?esc(note):ver=='bsb'?'Searched in the Berean Bible.':''}${IN_CLAUDE||!key()?` <a target="_blank" rel="noopener" href="https://www.esv.org/search/?q=${encodeURIComponent(q)}">Search the ESV</a>`:''}</p>${total?'':'<p style="padding-top:16px">No verse has all of those words. For a passage, try something like Romans 8 or John 3:16-18.</p>'}${list.map(x=>`<article class="note"><b><a href="#read" data-a="goto" data-q="${esc(x.ref)}">${esc(x.ref)}</a></b><p>${esc(x.t)}</p></article>`).join('')}${total>list.length?`<p class="quiet" style="padding-top:16px">Showing the first ${list.length}. Add a word to narrow it down.</p>`:''}<p class="foot quiet small">${VERS[ver].src}</p></div>`}
+  view.innerHTML=`<div class="wrap"><h2>${total.toLocaleString()} ${total==1?'result':'results'} for “${esc(q)}”</h2><p class="quiet">${ver=='bsb'?'Searched in the Berean Bible.':''}</p>${total?'':'<p style="padding-top:16px">No verse has all of those words. For a passage, try something like Romans 8 or John 3:16-18.</p>'}${list.map(x=>`<article class="note"><b><a href="#read" data-a="goto" data-q="${esc(x.ref)}">${esc(x.ref)}</a></b><p>${esc(x.t)}</p></article>`).join('')}${total>list.length?`<p class="quiet" style="padding-top:16px">Showing the first ${list.length}. Add a word to narrow it down.</p>`:''}<p class="foot quiet small">${VERS[ver].src}</p></div>`}
 
 /* ---------- routing and events ---------- */
 const setTabs=()=>document.querySelectorAll('#tabs a').forEach(a=>a.dataset.t==route?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
@@ -378,6 +372,8 @@ $('#go').onsubmit=e=>{e.preventDefault();const q=$('#ref').value.trim();if(!q)re
 $('#gear').onclick=settings;
 function toggleVerse(v,shift){if(shift&&pick.size){const a=[...pick].at(-1);for(let i=Math.min(a,v);i<=Math.max(a,v);i++)pick.add(i)}else pick.has(v)?pick.delete(v):pick.add(v);marks()}
 document.addEventListener('keydown',e=>{if((e.key=='Enter'||e.key==' ')&&e.target.matches?.('.v[role]')){e.preventDefault();toggleVerse(+e.target.dataset.v,e.shiftKey)}});
+// Makes sure the chapter's words are here, using the Berean Bible when nothing else has loaded.
+async function ready(){const at=shown;if(!at.lines)try{Object.assign(at,{lines:parseText(await bsbChapter(at.b,at.c)),ver:'bsb'})}catch{toast('This chapter has not loaded yet. Try again when you have a signal.')}return at===shown&&!!at.lines}
 const sel=()=>[...pick].sort((a,b)=>a-b);
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const act={
@@ -391,8 +387,8 @@ const act={
   reflect(e){const d=P(+e.dataset.n);editNote({b:d.b,c:d.c,vs:[],text:'',ask:ASK[d.k][Math.floor((d.n-1)/7)%ASK[d.k].length]})},
   new(){editNote({text:''})},books(){books()},book(e){const b=+e.dataset.b;chapters(b)==1?act.chap({dataset:{b,c:1}}):books(b)},chap(e){dlg.close();location.hash=hashOf(+e.dataset.b,+e.dataset.c)},
   settings,retry(){paint()},clear(){pick.clear();marks()},close(){dlg.close()},cancel:endDraft,
-  copy(){const{b,c}=shown,vs=sel();if(shown.lines)return copy(quote(b,c,vs),'Copied '+refOf(b,c,vs));pasteForm()},
-  save(){const vs=sel();shown.lines?keepVerse(shown.b,shown.c,vs,verseText(vs,false),shown.ver):pasteForm(true)},
+  async copy(){const{b,c}=shown,vs=sel();if(await ready())copy(quote(b,c,vs),'Copied '+refOf(b,c,vs))},
+  async save(){const vs=sel();if(await ready())keepVerse(shown.b,shown.c,vs,verseText(vs,false),shown.ver)},
   tag(e){find=find==e.dataset.g?'':e.dataset.g;$('#nf').value=find;noteList()},
   unsave(e){const n=S.saved[e.dataset.id];delete S.saved[n.id];save('saved',n.id);render(true);toast('Verse removed',()=>{S.saved[n.id]=n;save('saved',n.id);render(true)})},
   copysaved(e){const n=S.saved[e.dataset.id];copy(quote(n.b,n.c,n.vs,n.text,n.ver||'esv'),'Copied '+refOf(n.b,n.c,n.vs))},
@@ -402,10 +398,9 @@ const act={
   hint(){game.miss.add(game.i);game.i++;skip();if(over())practice();else{drawWords();$('#li').focus()}},
   knew(){grade(true)},notyet(){grade(false)},
   async pick(e){const q=parseRef(e.dataset.q),ref=refOf(q.b,q.c,q.vs),old=verses().find(n=>refOf(n.b,n.c,n.vs)==ref);if(old)return begin([old.id]);
-    pick=new Set(q.vs);shown={b:q.b,c:q.c,lines:null};if(S.prefs.ver=='bsb')return act.usebsb();if(!useEsv())return pasteForm(true);
-    toast('Getting '+ref);try{shown={b:q.b,c:q.c,ver:'esv',lines:parseText(await chapterText(q.b,q.c))};keepVerse(q.b,q.c,q.vs,verseText(q.vs,false),'esv')}catch(x){toast(unreachable(x)?'The ESV cannot be reached right now.':x.message);pasteForm(true)}},
-  async usebsb(){const{b,c}=shown,vs=sel();try{shown={b,c,ver:'bsb',lines:parseText(await bsbChapter(b,c))};if(dlg.open)dlg.close();keepVerse(b,c,vs,verseText(vs,false),'bsb')}catch{toast('The Berean text did not load. Try again when you have a signal.')}},
-  esvquote(){pasteForm()},ver(e){S.prefs.ver=e.dataset.w;save('prefs');shown.lines=null;pick.clear();paint();drawBar()},
+    pick=new Set(q.vs);shown={b:q.b,c:q.c,lines:null};if(useEsv())try{toast('Getting '+ref);Object.assign(shown,{lines:parseText(await chapterText(q.b,q.c)),ver:'esv'})}catch{}
+    if(await ready())keepVerse(q.b,q.c,q.vs,verseText(q.vs,false),shown.ver)},
+  ver(e){S.prefs.ver=e.dataset.w;asked=e.dataset.w=='esv';save('prefs');shown.lines=null;pick.clear();paint();drawBar()},
   spine(e){books(+e.dataset.b)},
   share(){navigator.share({text:quote(shown.b,shown.c,sel())}).catch(()=>{})},
   note(){editNote({b:shown.b,c:shown.c,vs:sel(),text:''})},
@@ -422,8 +417,7 @@ document.addEventListener('input',e=>{const i=e.target.id;if(i=='nf'){find=e.tar
 document.addEventListener('change',e=>{const{id,value}=e.target;if(id=='qs'){S.prefs.style=value;save('prefs')}if(id=='sz'){S.prefs.size=+value;save('prefs')}if(id=='sd'&&value){S.plan.start=value;save('plan');render(true)}if(id=='pk'){only=value||null;plan()}});
 document.addEventListener('submit',e=>{const f=e.target.id;if(f=='go')return;e.preventDefault();
   if(f=='nform'){const t=$('#nt').value.trim();if(!t){$('#nt').focus();return}const{ask,...n}=draft;n.text=t;n.id??=newId();n.at??=Date.now();S.notes[n.id]=n;save('notes',n.id);endDraft();pick.clear();render(true);toast('Note saved')}
-  if(f=='kform'){const k=$('#key-esv').value.trim();k?LS.set('key',k):LS.del('key');dlg.close();shown=null;render(true);toast(k?'Key saved on this device':'Key removed')}
-  if(f=='qform'){const vs=sel(),t=tidy($('#qt').value,vs);if(!t)return;dlg.close();if(e.submitter?.value=='save')keepVerse(shown.b,shown.c,vs,t,'esv');else copy(quote(shown.b,shown.c,vs,t,'esv'),'Copied '+refOf(shown.b,shown.c,vs))}
+  if(f=='kform'){const k=$('#key-esv').value.trim();k?LS.set('key',k):LS.del('key');asked=!!k;dlg.close();shown=null;render(true);toast(k?'Key saved on this device':'Key removed')}
   if(f=='rform'){let j;try{j=JSON.parse($('#rt').value);if(j.app!='esvbible')throw 0}catch{return toast('That does not look like a backup from this app.')}
     for(const[id,n]of Object.entries(j.notes||{}))if(/^\w+$/.test(id)&&typeof n?.text=='string'){const ok=n.b==null||(BOOKS[n.b]&&BOOKS[n.b][1][n.c-1]);if(ok){S.notes[id]={id,text:n.text,at:+n.at||Date.now(),...(n.b!=null?{b:+n.b,c:+n.c,vs:(n.vs||[]).map(Number)}:{})};save('notes',id)}}
     for(const[id,n]of Object.entries(j.saved||{}))if(/^\w+$/.test(id)&&typeof n?.text=='string'&&BOOKS[n.b]?.[1][n.c-1]&&Array.isArray(n.vs)&&n.vs.length){S.saved[id]={id,b:+n.b,c:+n.c,vs:n.vs.map(Number),text:n.text,ver:n.ver=='bsb'?'bsb':'esv',at:+n.at||Date.now(),n:+n.n||0,last:+n.last||0,box:Math.max(0,Math.min(7,+n.box||0)),...(/^\d{4}-\d\d-\d\d$/.test(n.due)?{due:n.due}:{})};save('saved',id)}
